@@ -59,7 +59,7 @@ internal object OpenAIWire {
     private fun function(vararg entries: Pair<String, JSONValue>): JSONValue =
         obj(
             "type" to json("function"),
-            "function" to obj(*entries)
+            "function" to obj(*entries),
         )
 
     private fun toolChoice(choice: ToolChoice): JSONValue =

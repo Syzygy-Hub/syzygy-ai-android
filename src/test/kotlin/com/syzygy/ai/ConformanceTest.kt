@@ -44,7 +44,7 @@ class ConformanceTest {
 
     private fun config(baseUrl: String = "https://example.com/v1") =
         com.syzygy.ai.providers.OpenAICompatibleConfig(
-            baseUrl
+            baseUrl,
         )
 
     private fun sentContent(vararg parts: ContentPart): JSONValue {

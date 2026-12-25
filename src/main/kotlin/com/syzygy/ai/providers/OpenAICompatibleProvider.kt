@@ -44,8 +44,10 @@ class OpenAICompatibleProvider(
         val secrets: List<String>,
     ) {
         /** Removes the key and header values from text that came from the server. */
-        fun redact(text: String): String =
-            secrets.fold(text) { result, secret -> result.replace(secret, "***") }.take(MAX_MESSAGE)
+        fun redact(text: String): String {
+            val cleaned = secrets.fold(text) { result, secret -> result.replace(secret, "***") }
+            return cleaned.take(MAX_MESSAGE)
+        }
     }
 
     override suspend fun complete(request: LLMRequest): LLMResponse {

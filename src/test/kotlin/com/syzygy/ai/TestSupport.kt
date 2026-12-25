@@ -37,7 +37,7 @@ fun provider(
     OpenAICompatibleProvider(
         OpenAICompatibleConfig(baseUrl, apiKey = {
             key
-        }, timeoutMs = timeoutMs)
+        }, timeoutMs = timeoutMs),
     )
 
 /** Records requests and answers each with the same status and body pieces. */

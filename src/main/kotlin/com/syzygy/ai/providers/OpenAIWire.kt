@@ -56,7 +56,11 @@ internal object OpenAIWire {
 
     private fun obj(vararg entries: Pair<String, JSONValue>): JSONValue = JSONValue.Object(linkedMapOf(*entries))
 
-    private fun function(vararg entries: Pair<String, JSONValue>): JSONValue = obj("type" to json("function"), "function" to obj(*entries))
+    private fun function(vararg entries: Pair<String, JSONValue>): JSONValue =
+        obj(
+            "type" to json("function"),
+            "function" to obj(*entries)
+        )
 
     private fun toolChoice(choice: ToolChoice): JSONValue =
         when (choice) {

@@ -284,7 +284,8 @@ class ProviderTest {
                 "data: ${delta("""{"tool_calls":[{"index":0,"function":{"name":"add"}}]}""", "tool_calls")}\n",
             )
         val config = OpenAICompatibleConfig("https://x.test/v1")
-        val events = blocking { OpenAICompatibleProvider(config, StubTransport(pieces = pieces)).stream(request()).toList() }
+        val events =
+            blocking { OpenAICompatibleProvider(config, StubTransport(pieces = pieces)).stream(request()).toList() }
         assertEquals(
             listOf(
                 LLMStreamEvent.ToolCallStart(0, "call_0", "add"),

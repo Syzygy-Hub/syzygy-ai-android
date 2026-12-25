@@ -33,7 +33,12 @@ fun provider(
     baseUrl: String,
     key: String? = "sk-test-key",
     timeoutMs: Long = 10_000,
-): OpenAICompatibleProvider = OpenAICompatibleProvider(OpenAICompatibleConfig(baseUrl, apiKey = { key }, timeoutMs = timeoutMs))
+): OpenAICompatibleProvider =
+    OpenAICompatibleProvider(
+        OpenAICompatibleConfig(baseUrl, apiKey = {
+            key
+        }, timeoutMs = timeoutMs)
+    )
 
 /** Records requests and answers each with the same status and body pieces. */
 class StubTransport(

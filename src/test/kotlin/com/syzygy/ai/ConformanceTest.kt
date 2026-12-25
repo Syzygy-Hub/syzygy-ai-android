@@ -42,7 +42,10 @@ class ConformanceTest {
         return transport.body()
     }
 
-    private fun config(baseUrl: String = "https://example.com/v1") = com.syzygy.ai.providers.OpenAICompatibleConfig(baseUrl)
+    private fun config(baseUrl: String = "https://example.com/v1") =
+        com.syzygy.ai.providers.OpenAICompatibleConfig(
+            baseUrl
+        )
 
     private fun sentContent(vararg parts: ContentPart): JSONValue {
         val body = sent(LLMRequest(listOf(LLMMessage(Role.USER, parts.toList())), "m"))
@@ -105,7 +108,8 @@ class ConformanceTest {
     @Test
     fun `unknown-finish keeps the raw reason`() {
         val transport = StubTransport(pieces = listOf(completion(finishReason = "weird")))
-        val response = blocking { com.syzygy.ai.providers.OpenAICompatibleProvider(config(), transport).complete(request()) }
+        val response =
+            blocking { com.syzygy.ai.providers.OpenAICompatibleProvider(config(), transport).complete(request()) }
         assertEquals(FinishReason.UNKNOWN, response.finishReason)
         assertEquals("weird", response.rawFinishReason)
     }

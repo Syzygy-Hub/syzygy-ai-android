@@ -4,7 +4,7 @@ platform: android
 language: kotlin
 package_manager: jitpack
 license: MIT
-version: 3.0.0
-syzygy_foundation: ">=3.0.0"
-description: "AI layer contracts for Android — LLMProvider, AgentProtocol, EmbeddingProvider, RAGProvider, MemoryManager"
-contracts: [LLMProvider, AgentProtocol, EmbeddingProvider, RAGProvider, MemoryManager, NamespacedMemoryManager, ToolCall]
+version: 3.5.0
+syzygy_foundation: ">=3.5.0"
+description: "AI layer for Android: LLM, agent, embedding, RAG and memory contracts, an OpenAI-compatible provider and a tool-calling agent"
+contracts: [LLMProvider, AgentProtocol, EmbeddingProvider, RAGProvider, MemoryManager, NamespacedMemoryManager, ToolCall, ToolDefinition, HttpTransport]

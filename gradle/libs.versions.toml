@@ -1,10 +1,10 @@
 [versions]
 kotlin = "2.2.21"
-coroutines = "1.8.1"
+coroutines = "1.9.0"
 junitJupiter = "5.10.2"
 ktlint = "12.1.2"
 ktlintCli = "1.0.1"
-syzygyFoundation = "3.0.0"
+syzygyFoundation = "3.5.0"
 
 [libraries]
 syzygy-foundation = { group = "com.github.Syzygy-Hub", name = "syzygy-foundation-android", version.ref = "syzygyFoundation" }

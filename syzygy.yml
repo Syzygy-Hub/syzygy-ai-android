@@ -1,7 +1,10 @@
 name: syzygy-ai-android
-layer: ai
+type: ai
 platform: android
+language: kotlin
+package_manager: jitpack
+license: MIT
 version: 3.0.0
-foundation: ">=3.0.0"
+syzygy_foundation: ">=3.0.0"
 description: "AI layer contracts for Android — LLMProvider, AgentProtocol, EmbeddingProvider, RAGProvider, MemoryManager"
 contracts: [LLMProvider, AgentProtocol, EmbeddingProvider, RAGProvider, MemoryManager, NamespacedMemoryManager, ToolCall]

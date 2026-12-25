@@ -1,4 +1,4 @@
-[![JVM](https://img.shields.io/badge/JVM-17-7F77DD?style=flat)](https://openjdk.org/) [![Kotlin](https://img.shields.io/badge/Kotlin-2.0+-1D9E75?logo=kotlin&logoColor=white&style=flat)](https://kotlinlang.org) [![CI](https://img.shields.io/github/actions/workflow/status/Syzygy-Hub/syzygy-ai-android/ci.yml?label=ci&style=flat)](https://github.com/Syzygy-Hub/syzygy-ai-android/actions/workflows/ci.yml) [![Version](https://img.shields.io/badge/version-3.0.0-D85A30?style=flat)](https://github.com/Syzygy-Hub/syzygy-ai-android/releases) [![License](https://img.shields.io/badge/License-MIT-green?style=flat)](LICENSE)
+[![JVM](https://img.shields.io/badge/JVM-17-7F77DD?style=flat)](https://openjdk.org/) [![Kotlin](https://img.shields.io/badge/Kotlin-2.0+-1D9E75?logo=kotlin&logoColor=white&style=flat)](https://kotlinlang.org) [![CI](https://img.shields.io/github/actions/workflow/status/Syzygy-Hub/syzygy-ai-android/ci.yml?label=ci&style=flat)](https://github.com/Syzygy-Hub/syzygy-ai-android/actions/workflows/ci.yml) [![Version](https://img.shields.io/badge/version-3.5.0-D85A30?style=flat)](https://github.com/Syzygy-Hub/syzygy-ai-android/releases) [![License](https://img.shields.io/badge/License-MIT-green?style=flat)](LICENSE)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Syzygy-Hub/.github/main/brand/assets/banners/syzygy-banner-dark-1200.png">
@@ -7,51 +7,153 @@
 
 # syzygy-ai-android
 
-The AI layer of the Syzygy ecosystem — providing LLMProvider, AgentProtocol, EmbeddingProvider, RAGProvider, and MemoryManager contracts for Android.
+The AI layer of the Syzygy ecosystem for Android (Kotlin, plain JVM library): LLM, agent, embedding, RAG and memory contracts, a provider for OpenAI-compatible servers and a tool-calling agent.
 
-> **v3.0.0 — Tool Calling, `RAGOptions.maxResults` & Aligned Memory Naming**
-> Adds `LLMRequest.tools` / `LLMResponse.toolCalls`, a single `ToolCall` type, `RAGOptions.maxResults` for retrieval size, and renamed `NamespacedMemoryManager` methods. Builds on `JSONValue`, `AIError`, `ToolCallResult`, `StreamContract` (KDoc), and enriched `RAGChunk`. See [CHANGELOG.md](CHANGELOG.md) for breaking changes.
->
-> `RAGChunk.id: String?` is an optional field (null by default).
+> **v3.5.0** adds `OpenAICompatibleProvider` (complete and streaming), `Agent`, content parts, one `AIError` with stable codes and JSON parsing. It has breaking changes; see [CHANGELOG.md](CHANGELOG.md).
 
-> **Pure Contracts Only**
-> This library contains interface and data class definitions only. No concrete implementations are included. Implementations targeting specific LLM backends, vector stores, or memory systems should depend on this package and provide their own conforming types.
+## Quick start
 
-## About
+```kotlin
+import com.syzygy.ai.contracts.llm.LLMMessage
+import com.syzygy.ai.contracts.llm.LLMRequest
+import com.syzygy.ai.contracts.llm.Role
+import com.syzygy.ai.providers.OpenAICompatibleConfig
+import com.syzygy.ai.providers.OpenAICompatibleProvider
 
-syzygy-ai-android defines the AI contracts that downstream modules implement. It depends only on `syzygy-foundation-android` and provides the abstraction layer for LLM backends, agent loops, retrieval-augmented generation, memory management, and streaming (via `LLMProvider.stream` returning a `Flow`). No concrete implementations ship here — conforming implementations live in dedicated service modules.
+val provider =
+    OpenAICompatibleProvider(
+        OpenAICompatibleConfig(baseUrl = "https://api.example.com/v1", apiKey = { userEnteredKey() }),
+    )
 
-## Role in the Syzygy Ecosystem
+suspend fun ask(question: String): String {
+    val request = LLMRequest(listOf(LLMMessage(Role.USER, question)), model = "your-model")
+    return provider.complete(request).content
+}
+```
 
-`syzygy-ai-android` is a peer layer that depends on Foundation and nothing else. It exposes AI contracts that application modules and AI service implementations depend on.
+`userEnteredKey()` stands for your own function. Read [API keys](#api-keys) before shipping.
 
-Full ecosystem architecture: [ecosystem-fragment.md](https://github.com/Syzygy-Hub/.github/blob/main/docs/ecosystem-fragment.md)
+`baseUrl` includes `/v1`. Plain http is accepted only for `localhost`, `127.0.0.1` and `[::1]` unless `allowInsecureHttp` is set. (On a device or emulator, Android's cleartext policy also applies.) Requests are never retried, redirects are never followed and nothing is logged. Set `maxTokensField = "max_completion_tokens"` for servers that need it.
 
-### Contracts
+## Streaming
+
+```kotlin
+import com.syzygy.ai.contracts.llm.LLMStreamEvent
+
+suspend fun print(request: LLMRequest) {
+    provider.stream(request).collect { event ->
+        when (event) {
+            is LLMStreamEvent.TextDelta -> print(event.text)
+            is LLMStreamEvent.ToolCallEnd -> println(event.toolCall)
+            is LLMStreamEvent.Done -> println(event.response.finishReason)
+            else -> Unit
+        }
+    }
+}
+```
+
+Events: `TextDelta`, `ThinkingDelta`, `ToolCallStart`, `ToolCallDelta`, `ToolCallEnd`, `Usage`, `Done`. A successful stream ends with exactly one `Done`; a failed one throws and has none. Cancelling the collector aborts the request.
+
+## Tools and agent
+
+```kotlin
+import com.syzygy.ai.agents.Agent
+import com.syzygy.ai.contracts.agents.AgentRequest
+import com.syzygy.ai.contracts.agents.AgentTool
+import com.syzygy.ai.contracts.agents.ToolResult
+import com.syzygy.ai.types.JSONValue
+
+val schema =
+    JSONValue.parse(
+        """{"type":"object","properties":{"a":{"type":"integer"},"b":{"type":"integer"}},"required":["a","b"]}""",
+    ).objectOrNull.orEmpty()
+
+val add =
+    AgentTool("add", "Adds two whole numbers", schema) { arguments ->
+        val a = arguments["a"]?.intOrNull
+        val b = arguments["b"]?.intOrNull
+        if (a == null || b == null) {
+            ToolResult("a and b must be whole numbers", isError = true)
+        } else {
+            ToolResult((a + b).toString())
+        }
+    }
+
+suspend fun solve(): String {
+    val agent = Agent(provider, model = "your-model", systemPrompt = "Be brief.")
+    val result = agent.run(AgentRequest("What is 2 + 3?", tools = listOf(add), maxSteps = 5))
+    println(result.stopReason)
+    return result.finalAnswer
+}
+```
+
+- `maxSteps` (default 10) is the maximum number of model calls. Tool calls from the last allowed response are not run and the result's `stopReason` is `MAX_STEPS`.
+- `maxTotalTokens` and `timeoutMs` limit a whole run.
+- A tool with `requiresApproval = true` runs only if the agent's `approve` callback returns `true`.
+- Unknown tools, bad arguments, denials, timeouts (`timeoutMs`, default 30 000) and exceptions are sent back to the model as error results. Exception text is not sent.
+- Tool time limits use coroutine cancellation: wrap blocking work in `runInterruptible`.
+
+## Errors
+
+Every failure is an `AIError` with a `code` (constants in `AIErrorCode`), and where known a `status`, `retryAfterMs` and `cause`.
+
+```kotlin
+import com.syzygy.ai.contracts.AIError
+import com.syzygy.ai.contracts.AIErrorCode
+
+suspend fun askOrExplain(question: String): String =
+    try {
+        ask(question)
+    } catch (e: AIError) {
+        when (e.code) {
+            AIErrorCode.RATE_LIMITED -> "Try again in ${e.retryAfterMs ?: 1000} ms"
+            AIErrorCode.AUTHENTICATION -> "Check the key"
+            else -> "Failed: ${e.code}"
+        }
+    }
+```
+
+Codes: `authentication`, `permission_denied`, `rate_limited`, `network`, `timeout`, `invalid_request`, `not_found`, `context_length_exceeded`, `provider`, `invalid_response`, `stream_interrupted`, `cancelled`.
+
+Cancelling your own coroutine works as usual in Kotlin. Inside it, `Agent.run` throws `AICancellationException` (a `CancellationException` with code `cancelled`); `complete` and `stream` throw the plain `CancellationException`.
+
+`timeoutMs` (default 60 000, or `LLMRequest.timeoutMs`) limits a whole `complete` call; for `stream` it is the longest wait for the next piece.
+
+## API keys
+
+**Never put a provider key inside an app.** Anyone can extract it and spend your money. In production, point `baseUrl` at your own server, which holds the key and checks the app user's login:
+
+```kotlin
+fun appProvider(sessionToken: String) =
+    OpenAICompatibleProvider(
+        OpenAICompatibleConfig(
+            baseUrl = "https://api.yourapp.example/v1",
+            headers = mapOf("X-Session-Token" to sessionToken),
+        ),
+    )
+```
+
+A key in the app is acceptable only for local testing, or when each user enters their own.
+
+## Transport
+
+The default `HttpUrlConnectionTransport` uses `HttpURLConnection`. Pass your own `HttpTransport` to `OpenAICompatibleProvider` to use another client; it must not follow redirects, retry or log.
+
+On a plain JVM (not Android), a request cancelled while its body is being read returns at once, but the socket closes only when the next piece of the body arrives or the read times out, and a 401 error carries no server message.
+
+## Contracts
 
 | Contract | Description |
 |---|---|
-| `LLMProvider` | Abstract interface for LLM backend integration |
-| `AgentProtocol` | ReAct loop contract (Reason → Act → Observe) |
-| `RAGProvider` | Retrieval-augmented generation interface |
-| `MemoryManager` | Conversation context management contract |
-| `EmbeddingProvider` | Abstract interface for generating text embeddings |
+| `LLMProvider` | `complete` and `stream` |
+| `AgentProtocol` | Tool-calling agent loop, implemented by `Agent` |
+| `EmbeddingProvider` | Text embeddings |
+| `RAGProvider` | Retrieval; `RAGOptions.maxResults` defaults to 10 |
+| `MemoryManager`, `NamespacedMemoryManager` | Conversation memory |
 
-### NamespacedMemoryManager
+`Embedding`, `RAGProvider` and `MemoryManager` have no implementation here.
 
-`NamespacedMemoryManager` extends `MemoryManager` with namespace-scoped operations using distinct method names, aligned across Android, iOS, Flutter, and React Native: `addToNamespace(entry, namespace)`, `retrieveFromNamespace(query, namespace, limit)`, `deleteEntry(id, namespace)`, and `clearNamespace(namespace)`.
-
-### RAG
-
-`RAGProvider.retrieve(query, options)` returns relevant `RAGChunk`s. Result size is controlled by `RAGOptions.maxResults` (default 10, values below 1 are clamped to 1):
-
-```kotlin
-val chunks = provider.retrieve("what is syzygy?", RAGOptions(scoreThreshold = 0.5, maxResults = 5))
-```
-
-### Tool calling
-
-`LLMRequest.tools` (`List<AgentTool>?`) advertises tools to the model; `LLMResponse.toolCalls` (`List<ToolCall>?`) carries the calls the model requested. Both default to `null`.
+Full ecosystem architecture: [ecosystem-fragment.md](https://github.com/Syzygy-Hub/.github/blob/main/docs/ecosystem-fragment.md)
 
 ## Release Process
 
@@ -77,7 +179,7 @@ For the full release standard see the [Syzygy-Hub/.github release standard](http
 - Kotlin 2.0+ (built with Kotlin 2.2.21)
 - JVM 17 (published as a JVM 17 JAR)
 
-> **Note:** This library uses the Kotlin JVM plugin and publishes as a JAR (not an Android AAR). This is intentional for a pure-contracts library with no Android framework dependencies. Consumers on Android can add it as a JVM dependency directly.
+> **Note:** This library uses the Kotlin JVM plugin and publishes as a JAR (not an Android AAR). This is intentional: it has no Android framework dependencies. Android apps need the `INTERNET` permission. Consumers on Android can add it as a JVM dependency directly.
 
 ## Installation
 
@@ -90,14 +192,14 @@ dependencyResolutionManagement {
 }
 
 // In build.gradle.kts
-implementation("com.github.Syzygy-Hub:syzygy-ai-android:3.0.0")
+implementation("com.github.Syzygy-Hub:syzygy-ai-android:3.5.0")
 ```
 
 ## Foundation Dependency
 
 `syzygy-ai-android` depends on `syzygy-foundation-android` via `api` (transitive), so you do not need to declare Foundation separately when you already depend on AI.
 
-**Depends on:** `syzygy-foundation-android` >= 3.0.0
+**Depends on:** `syzygy-foundation-android` >= 3.5.0
 
 **Used by:** application modules and AI service implementations.
 
@@ -119,4 +221,4 @@ Contributions are welcome. Please follow the [Syzygy engineering standards](http
 
 ## License
 
-MIT — see [LICENSE](LICENSE)
+MIT © [Ayush Kumar Sethi](https://github.com/aks5686). See [LICENSE](LICENSE).

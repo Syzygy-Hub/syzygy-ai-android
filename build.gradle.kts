@@ -1,11 +1,11 @@
 plugins {
-    id("org.jetbrains.kotlin.jvm") version "2.2.21"
-    id("org.jlleitschuh.gradle.ktlint") version "12.1.2"
+    alias(libs.plugins.kotlin.jvm)
+    alias(libs.plugins.ktlint)
     id("maven-publish")
 }
 
 // Single canonical version source — bump only this value on each release.
-val syzygyVersion = "3.0.0"
+val syzygyVersion = "3.5.0"
 
 group = "com.github.Syzygy-Hub"
 version = syzygyVersion
@@ -26,15 +26,15 @@ sourceSets {
 
 dependencies {
     // Foundation layer — all AI contracts depend on Foundation primitives.
-    api("com.github.Syzygy-Hub:syzygy-foundation-android:3.0.0")
+    api(libs.syzygy.foundation)
 
     // Coroutines — required for suspend functions and Flow in LLMProvider.
-    api("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.8.1")
+    api(libs.kotlinx.coroutines.core)
 
     // Unit tests — JUnit 5 (Jupiter) via the Kotlin test wrapper.
-    testImplementation("org.jetbrains.kotlin:kotlin-test-junit5:2.2.21")
-    testImplementation("org.junit.jupiter:junit-jupiter:5.10.2")
-    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+    testImplementation(libs.kotlin.test.junit5)
+    testImplementation(libs.junit.jupiter)
+    testRuntimeOnly(libs.junit.platform.launcher)
 }
 
 // ---------------------------------------------------------------------------
@@ -50,6 +50,15 @@ val mainSourcesJar =
 publishing {
     publications {
         create<MavenPublication>("release") {
+            pom {
+                developers {
+                    developer {
+                        id.set("aks5686")
+                        name.set("Ayush Kumar Sethi")
+                        url.set("https://github.com/aks5686")
+                    }
+                }
+            }
             from(components["java"])
             groupId = "com.github.Syzygy-Hub"
             artifactId = "syzygy-ai-android"
@@ -71,7 +80,7 @@ tasks.withType<Test> {
 val ktlintCli: Configuration = configurations.create("ktlintCli")
 
 dependencies {
-    ktlintCli("com.pinterest.ktlint:ktlint-cli:1.0.1")
+    ktlintCli(libs.ktlint.cli)
 }
 
 val ktlintCheckSources =

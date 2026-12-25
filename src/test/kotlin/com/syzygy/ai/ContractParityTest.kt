@@ -1,6 +1,7 @@
 package com.syzygy.ai
 
 import com.syzygy.ai.contracts.AIError
+import com.syzygy.ai.contracts.AIErrorCode
 import com.syzygy.ai.contracts.agents.AgentTool
 import com.syzygy.ai.contracts.agents.ToolResult
 import com.syzygy.ai.contracts.llm.LLMProvider
@@ -53,17 +54,11 @@ class ContractParityTest {
     }
 
     @Test
-    fun `AIError sealed class hierarchy compiles and all variants are reachable`() {
-        val errors: List<AIError> =
-            listOf(
-                AIError.AuthenticationFailure("bad key"),
-                AIError.RateLimited(retryAfterMs = 1000L),
-                AIError.NetworkError(RuntimeException("timeout")),
-                AIError.InvalidRequest("missing field"),
-                AIError.ProviderFailure("5xx"),
-                AIError.Cancelled,
-            )
-        assertTrue(errors.size == 6)
+    fun `AIError carries a stable code, status and retry delay`() {
+        val error = AIError(AIErrorCode.RATE_LIMITED, "slow down", status = 429, retryAfterMs = 1000L)
+        assertEquals("rate_limited", error.code)
+        assertEquals(429, error.status)
+        assertEquals(1000L, error.retryAfterMs)
     }
 
     @Test
@@ -151,16 +146,18 @@ class ContractParityTest {
     }
 
     @Test
-    fun `LLMRequest tools default null and accepts tools`() {
-        assertNull(LLMRequest(messages = emptyList(), model = "m").tools)
+    fun `LLMRequest tools default empty and accept definitions`() {
+        assertTrue(LLMRequest(messages = emptyList(), model = "m").tools.isEmpty())
         val tool = AgentTool("t", "d", emptyMap()) { ToolResult(output = "ok") }
-        val request = LLMRequest(messages = emptyList(), model = "m", tools = listOf(tool))
-        assertEquals(listOf(tool), request.tools)
+        val request = LLMRequest(messages = emptyList(), model = "m", tools = listOf(tool.definition))
+        assertEquals(listOf(tool.definition), request.tools)
+        assertEquals(30_000, tool.timeoutMs)
+        assertEquals(false, tool.requiresApproval)
     }
 
     @Test
-    fun `LLMResponse toolCalls default null and accepts toolCalls`() {
-        assertNull(LLMResponse(content = "hi").toolCalls)
+    fun `LLMResponse toolCalls are never null`() {
+        assertTrue(LLMResponse(content = "hi").toolCalls.isEmpty())
         val call = ToolCall("1", "search", emptyMap())
         val response = LLMResponse(content = "", toolCalls = listOf(call))
         assertEquals(listOf(call), response.toolCalls)

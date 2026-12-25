@@ -4,6 +4,7 @@ import com.syzygy.ai.contracts.agents.AgentResult
 import com.syzygy.ai.contracts.embeddings.Embedding
 import com.syzygy.ai.contracts.llm.LLMMessage
 import com.syzygy.ai.contracts.llm.LLMRequest
+import com.syzygy.ai.contracts.llm.Role
 import com.syzygy.ai.contracts.memory.MemoryEntry
 import com.syzygy.ai.contracts.rag.RAGChunk
 import com.syzygyhub.foundation.primitives.time.SyzygyTimestamp
@@ -15,7 +16,7 @@ class SmokeTest {
     fun llmRequestIsConstructible() {
         val req =
             LLMRequest(
-                messages = listOf(LLMMessage(LLMMessage.Role.USER, "hi")),
+                messages = listOf(LLMMessage(Role.USER, "hi")),
                 model = "test",
             )
         assertEquals("test", req.model)

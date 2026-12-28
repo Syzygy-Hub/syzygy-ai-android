@@ -1,5 +1,5 @@
 [versions]
-kotlin = "2.2.21"
+kotlin = "2.2.10"
 coroutines = "1.9.0"
 junitJupiter = "5.10.2"
 ktlint = "12.1.2"

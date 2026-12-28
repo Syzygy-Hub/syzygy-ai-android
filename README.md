@@ -1,4 +1,4 @@
-[![JVM](https://img.shields.io/badge/JVM-17-7F77DD?style=flat)](https://openjdk.org/) [![Kotlin](https://img.shields.io/badge/Kotlin-2.2+-1D9E75?logo=kotlin&logoColor=white&style=flat)](https://kotlinlang.org) [![CI](https://img.shields.io/github/actions/workflow/status/Syzygy-Hub/syzygy-ai-android/ci.yml?label=ci&style=flat)](https://github.com/Syzygy-Hub/syzygy-ai-android/actions/workflows/ci.yml) [![Version](https://img.shields.io/badge/version-3.5.0-D85A30?style=flat)](https://github.com/Syzygy-Hub/syzygy-ai-android/releases) [![License](https://img.shields.io/badge/License-MIT-green?style=flat)](LICENSE)
+[![JVM](https://img.shields.io/badge/JVM-17-7F77DD?style=flat)](https://openjdk.org/) [![Kotlin](https://img.shields.io/badge/Kotlin-2.2+-1D9E75?logo=kotlin&logoColor=white&style=flat)](https://kotlinlang.org) [![CI](https://img.shields.io/github/actions/workflow/status/Syzygy-Hub/syzygy-ai-android/ci.yml?label=ci&style=flat)](https://github.com/Syzygy-Hub/syzygy-ai-android/actions/workflows/ci.yml) [![Version](https://img.shields.io/badge/version-3.5.7-D85A30?style=flat)](https://github.com/Syzygy-Hub/syzygy-ai-android/releases) [![License](https://img.shields.io/badge/License-MIT-green?style=flat)](LICENSE)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Syzygy-Hub/.github/main/brand/assets/banners/syzygy-banner-dark-1200.png">
@@ -7,7 +7,7 @@
 
 # syzygy-ai-android
 
-The AI layer of the Syzygy ecosystem for Android (Kotlin, plain JVM library): LLM, agent, embedding, RAG and memory contracts, a provider for OpenAI-compatible servers and a tool-calling agent.
+The AI layer of the Syzygy ecosystem for Android (Kotlin, plain JVM library): LLM, agent, embedding, RAG and memory contracts, providers for OpenAI-compatible servers, Claude, any other service and a fake one, in-memory memory and search, and a tool-calling agent.
 
 > **v3.5.0** adds `OpenAICompatibleProvider` (complete and streaming), `Agent`, content parts, one `AIError` with stable codes and JSON parsing. It has breaking changes; see [CHANGELOG.md](CHANGELOG.md).
 
@@ -115,9 +115,78 @@ suspend fun askOrExplain(question: String): String =
 
 Codes: `authentication`, `permission_denied`, `rate_limited`, `network`, `timeout`, `invalid_request`, `not_found`, `context_length_exceeded`, `provider`, `invalid_response`, `stream_interrupted`, `cancelled`.
 
+`e.toSyzygyError()` gives the same error as a Foundation `SyzygyError`, for shared error screens. (`AIError` itself cannot implement it, as its `code` is a `String`.)
+
 Cancelling your own coroutine works as usual in Kotlin. Inside it, `Agent.run` throws `AICancellationException` (a `CancellationException` with code `cancelled`); `complete` and `stream` throw the plain `CancellationException`.
 
 `timeoutMs` (default 60 000, or `LLMRequest.timeoutMs`) limits a whole `complete` call; for `stream` it is the longest wait for the next piece.
+
+## Claude
+
+```kotlin
+import com.syzygy.ai.providers.ClaudeConfig
+import com.syzygy.ai.providers.ClaudeProvider
+
+val claude = ClaudeProvider(ClaudeConfig(apiKey = { userEnteredKey() }))
+```
+
+It posts to `{baseUrl}/v1/messages` (default `https://api.anthropic.com`), with plain http only for this machine unless `allowInsecureHttp` is set. `LLMRequest.model` names the model and `maxTokens` defaults to 16000.
+
+- `temperature` and `topP` are **never sent**: this API version rejects them.
+- `ResponseFormat.JsonSchema` is supported; `ResponseFormat.JsonObject` fails with `invalid_request`.
+- `File` parts fail with `invalid_request`, and `Thinking` parts are not sent back.
+
+## Any other service
+
+`CustomLLMProvider` takes a `CustomProviderSpec`: you build the request, read the full reply and read the stream lines. The library does the transport, https rule, timeouts, cancellation and errors.
+
+```kotlin
+import com.syzygy.ai.contracts.llm.LLMResponse
+import com.syzygy.ai.contracts.llm.LLMStreamEvent
+import com.syzygy.ai.providers.CustomLLMProvider
+import com.syzygy.ai.providers.CustomProviderSpec
+import com.syzygy.ai.providers.CustomRequest
+import com.syzygy.ai.providers.CustomStreamReader
+
+val custom =
+    CustomLLMProvider(
+        CustomProviderSpec(
+            buildRequest = { request, _ ->
+                CustomRequest("https://api.yourapp.example/reply", request.messages.last().text)
+            },
+            readResponse = { body -> LLMResponse(body) },
+            newStreamReader = {
+                val reply = StringBuilder()
+                CustomStreamReader { line ->
+                    if (line == "END") {
+                        listOf(LLMStreamEvent.Done(LLMResponse(reply.toString())))
+                    } else {
+                        reply.append(line)
+                        listOf(LLMStreamEvent.TextDelta(line))
+                    }
+                }
+            },
+        ),
+    )
+```
+
+## Without a service
+
+`FakeLLMProvider(delayMs = 30, failWith = null)` needs no key or network. It answers a tool result with "Done.", a user message containing "dark mode" or "light mode" with a `set_theme` tool call, and anything else with "This is a demo reply. No AI service is connected." Set `failWith` to an `AIErrorCode` to show error states.
+
+## Memory and search
+
+`InMemoryMemoryManager` and `InMemoryRAGProvider` rank by shared words and keep everything in memory.
+
+```kotlin
+import com.syzygy.ai.rag.InMemoryRAGProvider
+
+suspend fun search(): String? {
+    val documents = InMemoryRAGProvider()
+    documents.add("1", "Refunds take five days", mapOf("topic" to "billing"))
+    return documents.retrieve("refunds").firstOrNull()?.content
+}
+```
 
 ## API keys
 
@@ -148,10 +217,10 @@ On a plain JVM (not Android), a request cancelled while its body is being read r
 | `LLMProvider` | `complete` and `stream` |
 | `AgentProtocol` | Tool-calling agent loop, implemented by `Agent` |
 | `EmbeddingProvider` | Text embeddings |
-| `RAGProvider` | Retrieval; `RAGOptions.maxResults` defaults to 10 |
-| `MemoryManager`, `NamespacedMemoryManager` | Conversation memory |
+| `RAGProvider` | Retrieval, implemented by `InMemoryRAGProvider`; `RAGOptions.maxResults` defaults to 10 |
+| `MemoryManager`, `NamespacedMemoryManager` | Conversation memory, implemented by `InMemoryMemoryManager` |
 
-`Embedding`, `RAGProvider` and `MemoryManager` have no implementation here.
+`Embedding` has no implementation here.
 
 Full ecosystem architecture: [ecosystem-fragment.md](https://github.com/Syzygy-Hub/.github/blob/main/docs/ecosystem-fragment.md)
 
@@ -192,7 +261,7 @@ dependencyResolutionManagement {
 }
 
 // In build.gradle.kts
-implementation("com.github.Syzygy-Hub:syzygy-ai-android:3.5.0")
+implementation("com.github.Syzygy-Hub:syzygy-ai-android:3.5.7")
 ```
 
 ## Foundation Dependency

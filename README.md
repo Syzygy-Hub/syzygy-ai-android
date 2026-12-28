@@ -176,7 +176,7 @@ For the full release standard see the [Syzygy-Hub/.github release standard](http
 
 ## Requirements
 
-- Kotlin 2.0+ (built with Kotlin 2.2.21)
+- Kotlin 2.2+ (built with Kotlin 2.2.10)
 - JVM 17 (published as a JVM 17 JAR)
 
 > **Note:** This library uses the Kotlin JVM plugin and publishes as a JAR (not an Android AAR). This is intentional: it has no Android framework dependencies. Android apps need the `INTERNET` permission. Consumers on Android can add it as a JVM dependency directly.

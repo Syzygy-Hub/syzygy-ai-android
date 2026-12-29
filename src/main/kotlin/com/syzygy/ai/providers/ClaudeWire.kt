@@ -27,7 +27,8 @@ internal object ClaudeWire {
         body["model"] = json(request.model)
         body["max_tokens"] = JSONValue.Number((request.maxTokens ?: DEFAULT_MAX_TOKENS).toDouble())
         val (system, others) = request.messages.partition { it.role == Role.SYSTEM }
-        if (system.isNotEmpty()) body["system"] = json(system.joinToString("\n\n") { it.text })
+        val prompt = system.map { it.text }.filter { it.isNotEmpty() }
+        if (prompt.isNotEmpty()) body["system"] = json(prompt.joinToString("\n\n"))
         body["messages"] = JSONValue.Array(messages(others))
         if (request.stopSequences.isNotEmpty()) {
             body["stop_sequences"] = JSONValue.Array(request.stopSequences.map(::json))
@@ -172,7 +173,7 @@ internal object ClaudeWire {
                     }
                 "tool_use" -> {
                     val name =
-                        block["name"]?.stringOrNull
+                        block["name"]?.stringOrNull?.takeIf { it.isNotEmpty() }
                             ?: throw AIError(AIErrorCode.INVALID_RESPONSE, "Tool call has no name", status)
                     val id = block["id"]?.stringOrNull ?: "call_${calls.size}"
                     calls.add(ToolCall(id, name, block["input"]?.objectOrNull.orEmpty()))
@@ -199,11 +200,23 @@ internal object ClaudeWire {
         status: Int? = null,
     ): AIError {
         val error = root["error"]?.objectOrNull
+        val reported = error?.get("message")?.stringOrNull
+        // The same codes as the HTTP statuses that carry these types.
         val code =
-            if (error?.get("type")?.stringOrNull == "rate_limit_error") {
-                AIErrorCode.RATE_LIMITED
-            } else {
-                AIErrorCode.PROVIDER
+            when (error?.get("type")?.stringOrNull) {
+                "authentication_error" -> AIErrorCode.AUTHENTICATION
+                "billing_error", "permission_error" -> AIErrorCode.PERMISSION_DENIED
+                "not_found_error" -> AIErrorCode.NOT_FOUND
+                "rate_limit_error" -> AIErrorCode.RATE_LIMITED
+                "timeout_error" -> AIErrorCode.TIMEOUT
+                "request_too_large" -> AIErrorCode.INVALID_REQUEST
+                "invalid_request_error" ->
+                    if (ProviderHttp.promptTooLong(reported)) {
+                        AIErrorCode.CONTEXT_LENGTH_EXCEEDED
+                    } else {
+                        AIErrorCode.INVALID_REQUEST
+                    }
+                else -> AIErrorCode.PROVIDER
             }
         val message = error?.get("message")?.stringOrNull?.let { redact(it) }
         return AIError(code, message ?: "The provider reported an error", status)

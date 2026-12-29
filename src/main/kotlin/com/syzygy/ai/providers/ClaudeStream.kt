@@ -26,6 +26,16 @@ internal class ClaudeStream(
         val text = StringBuilder()
         var signature: String? = null
         var ended = false
+
+        fun add(
+            piece: String,
+            events: MutableList<LLMStreamEvent>,
+            event: (String) -> LLMStreamEvent,
+        ) {
+            if (piece.isEmpty()) return
+            text.append(piece)
+            events.add(event(piece))
+        }
     }
 
     private val blocks = TreeMap<Int, Block>()
@@ -90,7 +100,16 @@ internal class ClaudeStream(
                 initialInput = content["input"]?.objectOrNull.orEmpty(),
             )
         blocks[index(event)] = block
-        if (isCall) events.add(LLMStreamEvent.ToolCallStart(block.callIndex, block.id, block.name))
+        if (isCall) {
+            if (block.name.isEmpty()) throw AIError(AIErrorCode.INVALID_RESPONSE, "Tool call has no name")
+            events.add(LLMStreamEvent.ToolCallStart(block.callIndex, block.id, block.name))
+        }
+        // Text already in the block counts, as its deltas do.
+        when (type) {
+            "text" -> content["text"]?.stringOrNull?.let { block.add(it, events, LLMStreamEvent::TextDelta) }
+            "thinking" ->
+                content["thinking"]?.stringOrNull?.let { block.add(it, events, LLMStreamEvent::ThinkingDelta) }
+        }
     }
 
     private fun blockDelta(

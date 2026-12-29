@@ -7,11 +7,101 @@
 
 # syzygy-ai-android
 
-The AI layer of the Syzygy ecosystem for Android (Kotlin, plain JVM library): LLM, agent, embedding, RAG and memory contracts, providers for OpenAI-compatible servers, Claude, any other service and a fake one, in-memory memory and search, and a tool-calling agent.
+The AI layer of the Syzygy ecosystem for Android: LLM providers, a tool-calling agent, in-memory memory and search, and the AI contracts.
 
-> **v3.5.0** adds `OpenAICompatibleProvider` (complete and streaming), `Agent`, content parts, one `AIError` with stable codes and JSON parsing. It has breaking changes; see [CHANGELOG.md](CHANGELOG.md).
+## About
 
-## Quick start
+syzygy-ai-android connects a Android app to a language model through one `LLMProvider` interface, with OpenAI-compatible, Claude, custom and fake providers, and builds tool calling, memory and search on top. It depends on Foundation only and has no third-party dependencies or provider SDKs.
+
+### Ecosystem
+
+Part of the Syzygy cross-platform mobile ecosystem. See the [ecosystem architecture](https://github.com/Syzygy-Hub/.github/blob/main/engineering/architecture/syzygy-ecosystem.md).
+
+## Platforms
+
+| Platform | Min Version | Package Manager | Status |
+|---|---|---|---|
+| Android | JVM 17 | JitPack | ✅ Supported |
+
+## Requirements
+
+- Kotlin 2.2+ (built with Kotlin 2.2.10)
+- JVM 17 (published as a JVM 17 JAR)
+
+### Dependencies
+
+`syzygy-foundation-android` 3.5.0 or later. It is an `api` dependency, so you need not declare it separately.
+
+## Installation
+
+```kotlin
+// In settings.gradle.kts
+dependencyResolutionManagement {
+    repositories {
+        maven { url = uri("https://jitpack.io") }
+    }
+}
+
+// In build.gradle.kts
+implementation("com.github.Syzygy-Hub:syzygy-ai-android:3.5.7")
+```
+
+## Architecture
+
+**Module structure:**
+
+- `syzygy-ai-android` — one plain Kotlin/JVM library (a JAR, not an AAR, as it has no Android framework dependencies); packages under `com.syzygy.ai`
+
+**Depends on:** syzygy-foundation-android
+
+**Used by:** apps, such as syzygy-base-android
+
+## Modules
+
+| Type | Description |
+|---|---|
+| `LLMProvider` | `complete` and `stream` over an LLM backend |
+| `OpenAICompatibleProvider` | `LLMProvider` for any OpenAI chat completions server |
+| `ClaudeProvider` | `LLMProvider` for the Claude Messages API |
+| `CustomLLMProvider` | `LLMProvider` for any other server, from your own request and response mapping |
+| `FakeLLMProvider` | Deterministic replies with no key or network, for demos and tests |
+| `Agent` / `AgentProtocol` | Tool-calling loop |
+| `InMemoryMemoryManager` | `NamespacedMemoryManager` kept in memory |
+| `InMemoryRAGProvider` | `RAGProvider` that searches documents kept in memory |
+| `MemoryManager` / `NamespacedMemoryManager` | Conversation memory (contract) |
+| `RAGProvider` | Retrieval (contract); cap results with `RAGOptions.maxResults` (default 10) |
+| `EmbeddingProvider` | Text embeddings (contract only; no implementation here) |
+
+### Connection rules
+
+- Plain `http` is accepted only for `localhost`, `127.0.0.1` and `[::1]` unless `allowInsecureHttp` (default off) is set on the OpenAI-style, Claude or custom connector.
+- The OpenAI-style base URL includes `/v1`. A base URL with `user@host` is refused, and its trailing slashes are ignored.
+- Requests are never retried and nothing is logged. Redirects are not followed, so the key cannot leak to another host (see Platform Notes where the platform differs).
+- The timeout (default 60 s) limits a whole `complete` call, including the key function and building the request; for `stream` it limits each wait for data.
+
+### Errors
+
+Providers and agents throw `AIError`, with a `code`, and where known `status`, `retryAfterMs` (from `retry-after` on any error status) and `cause`. The codes are the same strings on every Syzygy platform: `authentication`, `permission_denied`, `rate_limited`, `network`, `timeout`, `invalid_request`, `not_found`, `context_length_exceeded`, `provider`, `invalid_response`, `stream_interrupted`, `cancelled`.
+
+Error messages never contain the key, or a header value of yours of 4 characters or more, with or without its scheme (`Bearer`): it reads `[redacted]`. An `AIError` thrown by your key function passes through unchanged. `toSyzygyError()` gives the Foundation `SyzygyError` view, so error screens can take it and `isRetryable` works.
+
+## Usage
+
+### API keys
+
+**Never put a provider key inside an app.** Anyone can extract it and spend your money. In production, point the base URL at your own server, which holds the key and checks the app user's login: send that login token in `headers` and give no `apiKey`. A key in the app is acceptable only for local testing, or when each user enters their own (keep it in secure storage).
+
+```kotlin
+fun appProvider(sessionToken: String) =
+    OpenAICompatibleProvider(
+        OpenAICompatibleConfig(
+            baseUrl = "https://api.yourapp.example/v1",
+            headers = mapOf("X-Session-Token" to sessionToken),
+        ),
+    )
+```
+
+### Quick start
 
 ```kotlin
 import com.syzygy.ai.contracts.llm.LLMMessage
@@ -31,11 +121,7 @@ suspend fun ask(question: String): String {
 }
 ```
 
-`userEnteredKey()` stands for your own function. Read [API keys](#api-keys) before shipping.
-
-`baseUrl` includes `/v1`. Plain http is accepted only for `localhost`, `127.0.0.1` and `[::1]` unless `allowInsecureHttp` is set. (On a device or emulator, Android's cleartext policy also applies.) Requests are never retried, redirects are never followed and nothing is logged. Set `maxTokensField = "max_completion_tokens"` for servers that need it.
-
-## Streaming
+### Streaming
 
 ```kotlin
 import com.syzygy.ai.contracts.llm.LLMStreamEvent
@@ -52,9 +138,9 @@ suspend fun print(request: LLMRequest) {
 }
 ```
 
-Events: `TextDelta`, `ThinkingDelta`, `ToolCallStart`, `ToolCallDelta`, `ToolCallEnd`, `Usage`, `Done`. A successful stream ends with exactly one `Done`; a failed one throws and has none. Cancelling the collector aborts the request.
+A successful stream ends with exactly one done event carrying the full response. A failure throws, with no done event. Cancelling aborts the request.
 
-## Tools and agent
+### Tools and agent
 
 ```kotlin
 import com.syzygy.ai.agents.Agent
@@ -87,15 +173,12 @@ suspend fun solve(): String {
 }
 ```
 
-- `maxSteps` (default 10) is the maximum number of model calls. Tool calls from the last allowed response are not run and the result's `stopReason` is `MAX_STEPS`.
-- `maxTotalTokens` and `timeoutMs` limit a whole run.
-- A tool with `requiresApproval = true` runs only if the agent's `approve` callback returns `true`.
-- Unknown tools, bad arguments, denials, timeouts (`timeoutMs`, default 30 000) and exceptions are sent back to the model as error results. Exception text is not sent.
-- Tool time limits use coroutine cancellation: wrap blocking work in `runInterruptible`.
+- `maxSteps` (default 10) is the maximum number of model calls. Tools requested by the last allowed response are not run, and the stop reason is max steps. `maxTotalTokens` works the same way, and `timeoutMs` limits a whole run.
+- A tool that requires approval runs only if the `approve` callback returns true; no callback means denied.
+- An unknown tool, bad arguments, a denial, a tool timeout (`timeoutMs`, default 30 s) or a thrown error is reported to the model and the loop goes on. Exception text is never sent to the model.
+- `result.messages` is the transcript without the system prompt; pass it as `history` to continue.
 
-## Errors
-
-Every failure is an `AIError` with a `code` (constants in `AIErrorCode`), and where known a `status`, `retryAfterMs` and `cause`.
+### Handling errors
 
 ```kotlin
 import com.syzygy.ai.contracts.AIError
@@ -113,15 +196,7 @@ suspend fun askOrExplain(question: String): String =
     }
 ```
 
-Codes: `authentication`, `permission_denied`, `rate_limited`, `network`, `timeout`, `invalid_request`, `not_found`, `context_length_exceeded`, `provider`, `invalid_response`, `stream_interrupted`, `cancelled`.
-
-`e.toSyzygyError()` gives the same error as a Foundation `SyzygyError`, for shared error screens. (`AIError` itself cannot implement it, as its `code` is a `String`.)
-
-Cancelling your own coroutine works as usual in Kotlin. Inside it, `Agent.run` throws `AICancellationException` (a `CancellationException` with code `cancelled`); `complete` and `stream` throw the plain `CancellationException`.
-
-`timeoutMs` (default 60 000, or `LLMRequest.timeoutMs`) limits a whole `complete` call; for `stream` it is the longest wait for the next piece.
-
-## Claude
+### Claude
 
 ```kotlin
 import com.syzygy.ai.providers.ClaudeConfig
@@ -130,15 +205,17 @@ import com.syzygy.ai.providers.ClaudeProvider
 val claude = ClaudeProvider(ClaudeConfig(apiKey = { userEnteredKey() }))
 ```
 
-It posts to `{baseUrl}/v1/messages` (default `https://api.anthropic.com`), with plain http only for this machine unless `allowInsecureHttp` is set. `LLMRequest.model` names the model and `maxTokens` defaults to 16000.
+It posts to `{baseUrl}/v1/messages` (default `https://api.anthropic.com`) with `anthropic-version: 2026-10-21`. The model comes from the request; without a `maxTokens`, 16000 is sent.
 
-- `temperature` and `topP` are **never sent**: this API version rejects them.
-- `ResponseFormat.JsonSchema` is supported; `ResponseFormat.JsonObject` fails with `invalid_request`.
-- `File` parts fail with `invalid_request`, and `Thinking` parts are not sent back.
+- `temperature` and `topP` are never sent: this API version rejects them.
+- The JSON schema response format works. The plain JSON-object format and file parts are `invalid_request` errors.
+- Thinking parts are returned but never sent back.
+- The library's `anthropic-version` and `content-type` win over your headers, an `x-api-key` among them is ignored, and an empty system message is not sent. A reply that names no model reports the requested one.
+- Errors inside a 2xx reply or the stream map by type as the HTTP statuses do; "prompt is too long" is `context_length_exceeded`. A reply to `stream` that is not an event stream is `stream_interrupted`, and a tool call without a name is `invalid_response`.
 
-## Any other service
+### Any other server
 
-`CustomLLMProvider` takes a `CustomProviderSpec`: you build the request, read the full reply and read the stream lines. The library does the transport, https rule, timeouts, cancellation and errors.
+You say how to build the request and read the reply; the library does transport, the HTTPS rule, timeouts, cancellation, HTTP errors (mapped as for the OpenAI-style connector) and the "stream ended early" error. `Content-Type: application/json` is added when your request has none. The stream reader gets blank lines too. Only a final `done` with no parts and no tool calls is filled from the earlier events (with thinking, text and tool calls, plus usage if it had none); otherwise it is kept as is.
 
 ```kotlin
 import com.syzygy.ai.contracts.llm.LLMResponse
@@ -170,13 +247,19 @@ val custom =
     )
 ```
 
-## Without a service
+### Fake provider
 
-`FakeLLMProvider(delayMs = 30, failWith = null)` needs no key or network. It answers a tool result with "Done.", a user message containing "dark mode" or "light mode" with a `set_theme` tool call, and anything else with "This is a demo reply. No AI service is connected." Set `failWith` to an `AIErrorCode` to show error states.
+`FakeLLMProvider` needs no key or network. It looks at the last message: "dark mode" or "light mode" from the user returns a `set_theme` tool call, a tool result returns "Done.", and anything else returns "This is a demo reply. No AI service is connected." `delayMs` (default 30) paces it (use 0 in tests), and `failWith` makes it fail with a chosen `AIError` code.
 
-## Memory and search
+```kotlin
+import com.syzygy.ai.providers.FakeLLMProvider
 
-`InMemoryMemoryManager` and `InMemoryRAGProvider` rank by shared words and keep everything in memory.
+val demo = FakeLLMProvider()
+```
+
+### Memory and search
+
+Both keep everything in memory only and are safe to call from several threads. Words are runs of letters, combining marks and digits. `InMemoryMemoryManager` ranks entries by how many different query words they have, then by newest; `retrieveFromNamespace` without a limit returns all. Adding a RAG document again moves it to the end. The namespaced operations are `addToNamespace`, `retrieveFromNamespace`, `deleteEntry` and `clearNamespace` on all four platforms.
 
 ```kotlin
 import com.syzygy.ai.rag.InMemoryRAGProvider
@@ -188,93 +271,29 @@ suspend fun search(): String? {
 }
 ```
 
-## API keys
+## Platform Notes
 
-**Never put a provider key inside an app.** Anyone can extract it and spend your money. In production, point `baseUrl` at your own server, which holds the key and checks the app user's login:
+- `userEnteredKey()` in the samples stands for your own function
+- Set `maxTokensField = "max_completion_tokens"` for servers that need it
+- Android apps need the `INTERNET` permission, and Android's cleartext policy also applies to plain `http`
+- `AIError` cannot implement `SyzygyError`, as its `code` is a `String`
+- A `timeoutMs` of 0 or less times out at once
+- Cancelling your own coroutine works as usual: `Agent.run` throws `AICancellationException` (a `CancellationException` with code `cancelled`); `complete` and `stream` throw the plain `CancellationException`
+- Tool time limits use coroutine cancellation: wrap blocking work in `runInterruptible`
 
-```kotlin
-fun appProvider(sessionToken: String) =
-    OpenAICompatibleProvider(
-        OpenAICompatibleConfig(
-            baseUrl = "https://api.yourapp.example/v1",
-            headers = mapOf("X-Session-Token" to sessionToken),
-        ),
-    )
-```
-
-A key in the app is acceptable only for local testing, or when each user enters their own.
-
-## Transport
+### Transport
 
 The default `HttpUrlConnectionTransport` uses `HttpURLConnection`. Pass your own `HttpTransport` to `OpenAICompatibleProvider` to use another client; it must not follow redirects, retry or log.
 
 On a plain JVM (not Android), a request cancelled while its body is being read returns at once, but the socket closes only when the next piece of the body arrives or the read times out, and a 401 error carries no server message.
 
-## Contracts
+## Contributing
 
-| Contract | Description |
-|---|---|
-| `LLMProvider` | `complete` and `stream` |
-| `AgentProtocol` | Tool-calling agent loop, implemented by `Agent` |
-| `EmbeddingProvider` | Text embeddings |
-| `RAGProvider` | Retrieval, implemented by `InMemoryRAGProvider`; `RAGOptions.maxResults` defaults to 10 |
-| `MemoryManager`, `NamespacedMemoryManager` | Conversation memory, implemented by `InMemoryMemoryManager` |
+Contributions are welcome. Please follow the [Syzygy engineering standards](https://github.com/Syzygy-Hub/.github/tree/main/engineering/standards) when submitting pull requests.
 
-`Embedding` has no implementation here.
+### Development Setup
 
-Full ecosystem architecture: [ecosystem-fragment.md](https://github.com/Syzygy-Hub/.github/blob/main/docs/ecosystem-fragment.md)
-
-## Release Process
-
-Releases follow the Syzygy tag-push release flow:
-
-1. Create a `release/X.X.X` branch
-2. Bump the version in `syzygy.yml`, `build.gradle.kts` (`syzygyVersion` variable), `SyzygyAI.VERSION` (`src/main/kotlin/com/syzygy/ai/SyzygyAI.kt`), the README badge and install snippet, and `CHANGELOG.md`
-3. Open a PR to `main` and wait for CI to pass
-4. Merge the PR
-5. Push the tag: `git tag X.X.X` and `git push origin X.X.X`
-6. The tag push triggers the org-level release workflow which validates `syzygy.yml` matches the tag, extracts the CHANGELOG entry, and creates the GitHub Release. JitPack auto-builds from the tag.
-
-For the full release standard see the [Syzygy-Hub/.github release standard](https://github.com/Syzygy-Hub/.github/blob/main/engineering/standards/release-standard.md).
-
-## Platforms
-
-| Platform | Min Version | Package Manager | Status |
-|---|---|---|---|
-| Android / JVM | JVM 17 | JitPack | ✅ Supported |
-
-## Requirements
-
-- Kotlin 2.2+ (built with Kotlin 2.2.10)
-- JVM 17 (published as a JVM 17 JAR)
-
-> **Note:** This library uses the Kotlin JVM plugin and publishes as a JAR (not an Android AAR). This is intentional: it has no Android framework dependencies. Android apps need the `INTERNET` permission. Consumers on Android can add it as a JVM dependency directly.
-
-## Installation
-
-```kotlin
-// In settings.gradle.kts
-dependencyResolutionManagement {
-    repositories {
-        maven { url = uri("https://jitpack.io") }
-    }
-}
-
-// In build.gradle.kts
-implementation("com.github.Syzygy-Hub:syzygy-ai-android:3.5.7")
-```
-
-## Foundation Dependency
-
-`syzygy-ai-android` depends on `syzygy-foundation-android` via `api` (transitive), so you do not need to declare Foundation separately when you already depend on AI.
-
-**Depends on:** `syzygy-foundation-android` >= 3.5.0
-
-**Used by:** application modules and AI service implementations.
-
-## Development Setup
-
-> **JDK requirement:** CI targets JDK 17. Local builds should use JDK 17 to match CI.
+CI targets JDK 17. Local builds should use JDK 17 to match CI.
 
 After cloning, install the pre-push hook to run a Gradle build check before every push:
 
@@ -284,10 +303,23 @@ bash scripts/install-hooks.sh
 
 The hook runs `./gradlew build` and blocks the push if the build fails. To bypass in an emergency: `git push --no-verify`.
 
-## Contributing
+## Releases
 
-Contributions are welcome. Please follow the [Syzygy engineering standards](https://github.com/Syzygy-Hub/.github/tree/main/engineering/standards) when submitting pull requests.
+Releases follow a tag-based flow:
+
+1. Create a `release/X.X.X` branch
+2. Bump the version in `syzygy.yml`, `build.gradle.kts` (`syzygyVersion`), `SyzygyAI.VERSION` (`src/main/kotlin/com/syzygy/ai/SyzygyAI.kt`) and the README badge and install snippet, and update `CHANGELOG.md`
+3. Open a PR to `main` and wait for CI to pass
+4. Merge the PR
+5. Push the tag: `git tag X.X.X` and `git push origin X.X.X`
+6. CI validates the tag and creates the GitHub Release. JitPack builds from the tag.
+
+See the [Syzygy Release Standard](https://github.com/Syzygy-Hub/.github/blob/main/engineering/standards/release-standard.md).
+
+### Upgrading
+
+3.5.0 adds `OpenAICompatibleProvider`, `Agent`, content parts and one `AIError` with stable codes, and has breaking changes; see the [CHANGELOG](CHANGELOG.md).
 
 ## License
 
-MIT © [Ayush Kumar Sethi](https://github.com/aks5686). See [LICENSE](LICENSE).
+MIT, [Ayush Kumar Sethi](https://github.com/aks5686). See [LICENSE](LICENSE).

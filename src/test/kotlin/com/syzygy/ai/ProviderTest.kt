@@ -113,7 +113,7 @@ class ProviderTest {
     fun `errors never contain the key`() {
         FakeServer { respond(400, """{"error":{"message":"bad key sk-test-key"}}""") }.use { server ->
             val error = failure { provider(server.baseUrl).complete(request()) }
-            assertEquals("HTTP 400: bad key ***", error.message)
+            assertEquals("HTTP 400: bad key [redacted]", error.message)
         }
         val error = failure { provider("https://example.com/v1", key = "sk-secret\nx").complete(request()) }
         assertEquals("invalid_request", error.code)

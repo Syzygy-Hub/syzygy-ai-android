@@ -31,20 +31,22 @@ class ClaudeProvider(
         val redact: Redactor,
     )
 
-    override suspend fun complete(request: LLMRequest): LLMResponse {
-        val prepared = prepare(request, stream = false)
-        val (status, text) = ProviderHttp.complete(transport, prepared.request, prepared.redact)
-        val root =
-            JSONValue.parseOrNull(text)?.objectOrNull
-                ?: throw AIError(AIErrorCode.INVALID_RESPONSE, "Response is not a JSON object", status)
-        return ClaudeWire.response(root, config.providerName, request.model, status, prepared.redact)
-    }
+    override suspend fun complete(request: LLMRequest): LLMResponse =
+        ProviderHttp.timed(request.timeoutMs ?: config.timeoutMs) {
+            val prepared = prepare(request, stream = false)
+            val (status, text) =
+                ProviderHttp.exchange(transport, prepared.request, prepared.redact, ErrorStyle.CLAUDE)
+            val root =
+                JSONValue.parseOrNull(text)?.objectOrNull
+                    ?: throw AIError(AIErrorCode.INVALID_RESPONSE, "Response is not a JSON object", status)
+            ClaudeWire.response(root, config.providerName, request.model, status, prepared.redact)
+        }
 
     override fun stream(request: LLMRequest): Flow<LLMStreamEvent> =
         flow {
             val prepared = prepare(request, stream = true)
             val reader = ClaudeStream(config.providerName, request.model, prepared.redact)
-            ProviderHttp.stream(this, transport, prepared.request, prepared.redact, reader)
+            ProviderHttp.stream(this, transport, prepared.request, prepared.redact, reader, ErrorStyle.CLAUDE)
         }
 
     private suspend fun prepare(
@@ -64,7 +66,7 @@ class ClaudeProvider(
         headers.putAll(own)
         ProviderHttp.checkHeaders(headers)
         val body = ClaudeWire.requestBody(request, stream).toByteArray(Charsets.UTF_8)
-        val redact = Redactor(listOfNotNull(key) + config.headers.values)
+        val redact = Redactor.of(key, config.headers)
         return Prepared(HttpRequest("POST", url, headers, body, request.timeoutMs ?: config.timeoutMs), redact)
     }
 

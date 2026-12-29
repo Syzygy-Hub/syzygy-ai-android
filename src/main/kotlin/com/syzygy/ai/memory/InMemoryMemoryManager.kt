@@ -3,9 +3,9 @@ package com.syzygy.ai.memory
 import com.syzygy.ai.contracts.memory.MemoryEntry
 import com.syzygy.ai.contracts.memory.NamespacedMemoryManager
 
-private val WORD = Regex("""[\p{L}\p{N}]+""")
+private val WORD = Regex("""[\p{L}\p{M}\p{N}]+""")
 
-/** The different words of [text]: lower-cased runs of letters and digits. */
+/** The different words of [text]: lower-cased runs of letters, combining marks and digits. */
 internal fun words(text: String): Set<String> = WORD.findAll(text.lowercase()).map { it.value }.toSet()
 
 /**

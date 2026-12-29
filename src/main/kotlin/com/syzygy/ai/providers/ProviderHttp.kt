@@ -33,20 +33,41 @@ internal fun interface LineReader {
     ): List<LLMStreamEvent>
 }
 
-/** Removes keys and header values from text that came from the server. */
-internal class Redactor(secrets: List<String>) {
-    private val secrets = secrets.filter { it.length >= MIN_SECRET }
+/**
+ * Removes keys and header values from text that came from the server. A value of four characters or
+ * more is replaced by `[redacted]`, also without the scheme (such as `Bearer`) in front of it.
+ */
+internal class Redactor(values: List<String>) {
+    private val secrets =
+        values
+            .flatMap { listOf(it, it.substringAfter(' ').trim()) }
+            .filter { it.length >= MIN_SECRET }
+            // Longest first, so that a whole value goes before the part of it after the scheme.
+            .sortedByDescending { it.length }
 
     operator fun invoke(text: String): String {
-        val cleaned = secrets.fold(text) { result, secret -> result.replace(secret, "***") }
+        val cleaned = secrets.fold(text) { result, secret -> result.replace(secret, "[redacted]") }
         return cleaned.take(MAX_MESSAGE)
     }
 
-    private companion object {
-        const val MIN_SECRET = 4
-        const val MAX_MESSAGE = 500
+    companion object {
+        private const val MIN_SECRET = 4
+        private const val MAX_MESSAGE = 500
+
+        /** For [key] and the [headers] an app sends; the content types are not secrets. */
+        fun of(
+            key: String?,
+            headers: Map<String, String>,
+        ): Redactor {
+            val plain = listOf("Content-Type", "Accept")
+            val secret = headers.filterKeys { name -> plain.none { it.equals(name, ignoreCase = true) } }
+            return Redactor(listOfNotNull(key) + secret.values)
+        }
     }
 }
+
+/** Which table turns an error status into an [AIError] code. */
+internal enum class ErrorStyle { CLAUDE, OPENAI }
 
 /**
  * Transport, URL rule, timeouts, cancellation and HTTP errors for [ClaudeProvider] and
@@ -55,6 +76,7 @@ internal class Redactor(secrets: List<String>) {
 internal object ProviderHttp {
     private val SUCCESS = 200..299
     private val LOOPBACK = setOf("localhost", "127.0.0.1", "[::1]")
+    private val OWN_CODE_STATUSES = setOf(401, 403, 404, 408, 429)
     private const val MAX_ERROR_BODY = 64 * 1024
 
     fun checkUrl(
@@ -73,6 +95,9 @@ internal object ProviderHttp {
                 "http" -> allowInsecureHttp || url.host.lowercase() in LOOPBACK
                 else -> false
             }
+        if (url.userInfo != null) {
+            throw AIError(AIErrorCode.INVALID_REQUEST, "The URL must not contain a user name or password")
+        }
         if (!allowed || url.host.isEmpty()) {
             throw AIError(AIErrorCode.INVALID_REQUEST, "The URL must use https (http is allowed only for localhost)")
         }
@@ -85,20 +110,20 @@ internal object ProviderHttp {
         }
     }
 
-    /** Returns the status and body of a successful response. */
-    suspend fun complete(
-        transport: HttpTransport,
-        request: HttpRequest,
-        redact: Redactor,
-    ): Pair<Int, String> {
-        val reply = withTimeoutOrNull(request.timeoutMs) { exchange(transport, request, redact) }
-        return reply ?: throw AIError(AIErrorCode.TIMEOUT, "Request timed out after ${request.timeoutMs} ms")
-    }
+    /** Runs [block], which builds the request and reads the reply, within [limit] ms. */
+    suspend fun <T : Any> timed(
+        limit: Long,
+        block: suspend () -> T,
+    ): T =
+        withTimeoutOrNull(limit) { block() }
+            ?: throw AIError(AIErrorCode.TIMEOUT, "Request timed out after $limit ms")
 
-    private suspend fun exchange(
+    /** Returns the status and body of a successful response. */
+    suspend fun exchange(
         transport: HttpTransport,
         request: HttpRequest,
         redact: Redactor,
+        style: ErrorStyle,
     ): Pair<Int, String> {
         var head: HttpResponsePart.Head? = null
         val body = ByteArrayOutputStream()
@@ -116,7 +141,7 @@ internal object ProviderHttp {
         }
         val received = head ?: throw AIError(AIErrorCode.NETWORK, "No response received")
         val text = body.toByteArray().toString(Charsets.UTF_8)
-        if (received.status !in SUCCESS) throw httpError(received, text, redact)
+        if (received.status !in SUCCESS) throw httpError(received, text, redact, style)
         return received.status to text
     }
 
@@ -126,6 +151,7 @@ internal object ProviderHttp {
         request: HttpRequest,
         redact: Redactor,
         reader: LineReader,
+        style: ErrorStyle,
     ) {
         coroutineScope {
             val parts = Channel<HttpResponsePart>()
@@ -139,7 +165,7 @@ internal object ProviderHttp {
                     }
                 }
             try {
-                collector.relay(parts, request.timeoutMs, redact, reader)
+                collector.relay(parts, request.timeoutMs, redact, reader, style)
             } finally {
                 job.cancel()
             }
@@ -151,6 +177,7 @@ internal object ProviderHttp {
         limit: Long,
         redact: Redactor,
         reader: LineReader,
+        style: ErrorStyle,
     ) {
         val lines = LineBuffer()
         val errorBody = ByteArrayOutputStream()
@@ -181,7 +208,7 @@ internal object ProviderHttp {
 
         val received = head ?: throw AIError(AIErrorCode.NETWORK, "No response received")
         if (received.status !in SUCCESS) {
-            throw httpError(received, errorBody.toByteArray().toString(Charsets.UTF_8), redact)
+            throw httpError(received, errorBody.toByteArray().toString(Charsets.UTF_8), redact, style)
         }
         val rest = lines.rest()
         if (rest.isNotEmpty() && deliver(reader.read(rest, false))) return
@@ -198,7 +225,7 @@ internal object ProviderHttp {
     }
 
     /** Maps a transport failure. Rethrows cancellation of the caller's own coroutine. */
-    private suspend fun transportError(cause: Throwable): AIError =
+    suspend fun transportError(cause: Throwable): AIError =
         when (cause) {
             is AIError -> cause
             is CancellationException -> {
@@ -209,7 +236,7 @@ internal object ProviderHttp {
             else -> AIError(AIErrorCode.NETWORK, "Network request failed", cause = cause)
         }
 
-    private suspend fun streamError(
+    suspend fun streamError(
         cause: Throwable,
         started: Boolean,
     ): AIError {
@@ -218,29 +245,58 @@ internal object ProviderHttp {
         return AIError(AIErrorCode.STREAM_INTERRUPTED, "The connection was lost during the stream", cause = cause)
     }
 
-    private fun httpError(
+    fun httpError(
         head: HttpResponsePart.Head,
         body: String,
         redact: Redactor,
+        style: ErrorStyle,
     ): AIError {
         val status = head.status
-        val message =
-            JSONValue.parseOrNull(body)?.objectOrNull?.get("error")?.objectOrNull?.get("message")?.stringOrNull
+        val error = JSONValue.parseOrNull(body)?.objectOrNull?.get("error")?.objectOrNull
+        val message = error?.get("message")?.stringOrNull
         val code =
-            when {
-                status == 400 && message?.contains("prompt is too long", ignoreCase = true) == true ->
-                    AIErrorCode.CONTEXT_LENGTH_EXCEEDED
-                status == 401 -> AIErrorCode.AUTHENTICATION
-                status == 402 || status == 403 -> AIErrorCode.PERMISSION_DENIED
-                status == 404 -> AIErrorCode.NOT_FOUND
-                status == 408 || status == 504 -> AIErrorCode.TIMEOUT
-                status == 429 -> AIErrorCode.RATE_LIMITED
-                status in 400..499 -> AIErrorCode.INVALID_REQUEST
-                else -> AIErrorCode.PROVIDER
+            when (style) {
+                ErrorStyle.CLAUDE -> claudeCode(status, message)
+                ErrorStyle.OPENAI -> openAiCode(status, error?.get("code")?.stringOrNull)
             }
         val text = "HTTP $status" + (message?.let { ": ${redact(it)}" } ?: "")
-        return AIError(code, text, status, if (status == 429) retryAfterMs(head.headers) else null)
+        // The Claude connector reports the wait on any error status, the others on 429.
+        val wait = if (status == 429 || style == ErrorStyle.CLAUDE) retryAfterMs(head.headers) else null
+        return AIError(code, text, status, wait)
     }
+
+    private fun claudeCode(
+        status: Int,
+        message: String?,
+    ): String =
+        when {
+            status == 400 && promptTooLong(message) -> AIErrorCode.CONTEXT_LENGTH_EXCEEDED
+            status == 401 -> AIErrorCode.AUTHENTICATION
+            status == 402 || status == 403 -> AIErrorCode.PERMISSION_DENIED
+            status == 404 -> AIErrorCode.NOT_FOUND
+            status == 408 || status == 504 -> AIErrorCode.TIMEOUT
+            status == 429 -> AIErrorCode.RATE_LIMITED
+            status in 400..499 -> AIErrorCode.INVALID_REQUEST
+            else -> AIErrorCode.PROVIDER
+        }
+
+    fun promptTooLong(message: String?): Boolean = message?.contains("prompt is too long", ignoreCase = true) == true
+
+    private fun openAiCode(
+        status: Int,
+        reported: String?,
+    ): String =
+        when {
+            status in 400..499 && status !in OWN_CODE_STATUSES &&
+                reported == AIErrorCode.CONTEXT_LENGTH_EXCEEDED -> AIErrorCode.CONTEXT_LENGTH_EXCEEDED
+            status == 401 -> AIErrorCode.AUTHENTICATION
+            status == 403 -> AIErrorCode.PERMISSION_DENIED
+            status == 404 -> AIErrorCode.NOT_FOUND
+            status == 408 -> AIErrorCode.TIMEOUT
+            status == 429 -> AIErrorCode.RATE_LIMITED
+            status in 400..499 -> AIErrorCode.INVALID_REQUEST
+            else -> AIErrorCode.PROVIDER
+        }
 
     private fun retryAfterMs(headers: Map<String, String>): Long? {
         val value =

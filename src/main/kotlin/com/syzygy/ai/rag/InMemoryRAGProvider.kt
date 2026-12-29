@@ -23,13 +23,16 @@ class InMemoryRAGProvider : RAGProvider {
     private val lock = Any()
     private val documents = LinkedHashMap<String, Document>()
 
-    /** Adds a document. One with the same [id] is replaced. */
+    /** Adds a document. One with the same [id] is replaced and moves to the end. */
     fun add(
         id: String,
         text: String,
         metadata: Map<String, String> = emptyMap(),
     ) {
-        synchronized(lock) { documents[id] = Document(id, text, metadata.toMap()) }
+        synchronized(lock) {
+            documents.remove(id)
+            documents[id] = Document(id, text, metadata.toMap())
+        }
     }
 
     override suspend fun retrieve(

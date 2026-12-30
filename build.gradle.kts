@@ -12,6 +12,11 @@ version = syzygyVersion
 
 kotlin {
     jvmToolchain(17)
+    coreLibrariesVersion = "2.2.10"
+    compilerOptions {
+        languageVersion.set(org.jetbrains.kotlin.gradle.dsl.KotlinVersion.KOTLIN_2_2)
+        apiVersion.set(org.jetbrains.kotlin.gradle.dsl.KotlinVersion.KOTLIN_2_2)
+    }
 }
 
 // ---------------------------------------------------------------------------

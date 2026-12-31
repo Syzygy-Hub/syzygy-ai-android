@@ -5,6 +5,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+## [3.5.7] - 2026-12-31
+
+### Added
+- `ClaudeProvider` and `ClaudeConfig`, for the Claude Messages API; `temperature` and `top_p` are never sent
+- `CustomLLMProvider`, `CustomProviderSpec`, `CustomRequest` and `CustomStreamReader`, for any other service
+- `FakeLLMProvider`, with canned replies and no network
+- `InMemoryMemoryManager` and `InMemoryRAGProvider`
+- `AIError.toSyzygyError()`, the error as a Foundation `SyzygyError`
+
+### Changed
+- Requires Foundation 3.5.7.
+- Built with Kotlin 2.4.21; apps on Kotlin 2.2 or later still compile
+- `OpenAICompatibleProvider`: keys and header values in error messages are replaced by `[redacted]` (was `***`), also without their `Bearer` scheme
+- `OpenAICompatibleProvider`: a base URL with `user@host` is refused, and the `complete` time limit also covers the key function and building the request
+
 ## [3.5.0] - 2026-12-26
 
 ### Breaking Changes
@@ -78,7 +93,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `RAGProvider` — retrieval-augmented generation interface
 - `MemoryManager` — conversation context management contract
 
-[Unreleased]: https://github.com/Syzygy-Hub/syzygy-ai-android/compare/3.5.0...HEAD
+[Unreleased]: https://github.com/Syzygy-Hub/syzygy-ai-android/compare/3.5.7...HEAD
+[3.5.7]: https://github.com/Syzygy-Hub/syzygy-ai-android/compare/3.5.0...3.5.7
 [3.5.0]: https://github.com/Syzygy-Hub/syzygy-ai-android/compare/3.0.0...3.5.0
 [3.0.0]: https://github.com/Syzygy-Hub/syzygy-ai-android/compare/1.1.0...3.0.0
 [1.1.0]: https://github.com/Syzygy-Hub/syzygy-ai-android/compare/1.0.0...1.1.0

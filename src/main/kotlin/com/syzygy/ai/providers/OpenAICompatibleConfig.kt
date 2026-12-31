@@ -8,7 +8,7 @@ package com.syzygy.ai.providers
  *   `null` or an empty string.
  * @property headers Extra headers added to every request.
  * @property timeoutMs For `complete`, the limit for the whole request. For `stream`, the longest
- *   wait for the next piece of the response.
+ *   wait for the next piece of the response. 0 or less times out at once.
  * @property maxTokensField JSON field that carries `maxTokens`.
  * @property allowInsecureHttp Permits plain http to hosts other than this machine.
  */

@@ -25,7 +25,7 @@ Part of the Syzygy cross-platform mobile ecosystem. See the [ecosystem architect
 
 ## Requirements
 
-- Kotlin 2.2+ (built with Kotlin 2.2.10)
+- Kotlin 2.2+ (built with Kotlin 2.4.21)
 - JVM 17 (published as a JVM 17 JAR)
 
 ### Dependencies

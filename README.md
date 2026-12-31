@@ -30,7 +30,7 @@ Part of the Syzygy cross-platform mobile ecosystem. See the [ecosystem architect
 
 ### Dependencies
 
-`syzygy-foundation-android` 3.5.0 or later. It is an `api` dependency, so you need not declare it separately.
+`syzygy-foundation-android` 3.5.7 or later. It is an `api` dependency, so you need not declare it separately.
 
 ## Installation
 

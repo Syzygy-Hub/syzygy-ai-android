@@ -5,7 +5,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
-## [3.5.7] - 2026-12-29
+## [3.5.7] - 2026-12-31
 
 ### Added
 - `ClaudeProvider` and `ClaudeConfig`, for the Claude Messages API; `temperature` and `top_p` are never sent
@@ -15,6 +15,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `AIError.toSyzygyError()`, the error as a Foundation `SyzygyError`
 
 ### Changed
+- Requires Foundation 3.5.7.
 - Built with Kotlin 2.4.21; apps on Kotlin 2.2 or later still compile
 - `OpenAICompatibleProvider`: keys and header values in error messages are replaced by `[redacted]` (was `***`), also without their `Bearer` scheme
 - `OpenAICompatibleProvider`: a base URL with `user@host` is refused, and the `complete` time limit also covers the key function and building the request
